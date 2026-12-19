@@ -2,6 +2,8 @@
 
 LARA16 is a 16-bit big-endian processor with a flat 24-bit address space (`0x000000` – `0xFFFFFF`, masked with `0x00FFFFFF`).
 
+> **Conformance note:** This document describes the reference implementation in `cpu.cpp`. If this document and the implementation ever disagree, the implementation is authoritative. Any behavior not explicitly defined here is **undefined**.
+
 ---
 
 ## 1. Registers
@@ -24,14 +26,17 @@ The CPU has 16 16-bit registers (`registers[0..15]`), an 8-bit Flags register (`
 | `11` | `BPH` | Base Pointer High 16 bits |
 | `12` | `SPL` | Stack Pointer Low 16 bits (initial: `0x0000`) |
 | `13` | `SPH` | Stack Pointer High 16 bits (initial: `0x0001` → `SP = 0x010000`) |
-| `14` | `PCL` | Program Counter Low 16 bits (synced before each step) |
-| `15` | `PCH` | Program Counter High 16 bits (synced before each step) |
+| `14` | `PCL` | Program Counter Low 16 bits (read-only mirror) |
+| `15` | `PCH` | Program Counter High 16 bits (read-only mirror) |
 
 ### Internal Control Registers
 - **`PC` (24-bit):** Program Counter (reset `0x000000`).
 - **`IT` (24-bit):** Interrupt Table base (default `0x000000`, 4 bytes per entry).
 - **`TT` (24-bit):** Trap Table base (default `0x000100`, 4 bytes per entry).
 - **`F` (8-bit):** Flags register (`FLAG_S` is set on reset).
+
+### PC Synchronization
+At the start of every `Step()`, `PCH:PCL` are overwritten with `PC`. Writing to `PCL`/`PCH` as registers does **not** change `PC`. This mirror is one-way and read-only.
 
 ---
 
@@ -83,8 +88,8 @@ Every instruction starts with a 1-byte **opcode**:
 Operands are encoded with descriptor bytes right after the opcode: Destination descriptor (`DO`) first, then Source descriptor (`SO`).
 
 ### Destination Descriptor (`DO`)
-- **Bits 7..6:** `dstMod`
-- **Bits 5..3:** `offMod` (memory modes only)
+- **Bits 7..6:** `dstMod` (2 bits)
+- **Bits 5..3:** `offMod` (3 bits, memory modes only)
 
 | `dstMod` | Mode | Payload | Description |
 | :--- | :--- | :--- | :--- |
@@ -94,8 +99,8 @@ Operands are encoded with descriptor bytes right after the opcode: Destination d
 | `3` | `$regAregA` | 1 byte (`regH << 4 \| regL`) + offset | Indirect memory `[regH:regL + offset]` |
 
 ### Source Descriptor (`SO`)
-- **Bits 7..5:** `srcMod`
-- **Bits 4..2:** `offMod` (memory modes only)
+- **Bits 7..5:** `srcMod` (3 bits)
+- **Bits 4..2:** `offMod` (3 bits, memory modes only)
 
 | `srcMod` | Mode | Payload | Description |
 | :--- | :--- | :--- | :--- |
@@ -105,6 +110,8 @@ Operands are encoded with descriptor bytes right after the opcode: Destination d
 | `3` | `Imm32` | 4 bytes (`high16`, `low16`) | 32-bit immediate |
 | `4` | `$Imm24` | 3 bytes + offset | Direct memory `[Imm24 + offset]` |
 | `5` | `$regAregA` | 1 byte + offset | Indirect memory `[regH:regL + offset]` |
+
+> **Note:** `DO` reserves 2 bits for `dstMod` (4 modes), while `SO` reserves 3 bits for `srcMod` (6 modes). As a result, the `offMod` bit positions differ (`DO`: bits 5..3, `SO`: bits 4..2). This is intentional.
 
 ### Memory Offset Modes (`offMod`)
 The offset is sign-extended to 16-bit signed (`I16`) and added to the 24-bit base address.
@@ -117,11 +124,31 @@ The offset is sign-extended to 16-bit signed (`I16`) and added to the 24-bit bas
 | `3` | `$Imm24W` | 3 bytes | 16-bit offset read from `[Imm24]` |
 | `4` | `$regAregAW` | 1 byte (`regH << 4 \| regL`) | 16-bit offset read from `[regH:regL]` |
 
-*Unused `offMod` values (5–7) currently default to offset 0.*
+`offMod` values **5–7** are reserved and behave as `Nopoff` (offset = `0`). This is the defined behavior of the reference implementation.
 
 ---
 
-## 6. Opcode Reference
+## 6. Flag Rules (Summary)
+
+Unless noted otherwise, arithmetic/logic instructions compute:
+- **Z** = `(result & sizeMask) == 0`
+- **N** = sign bit of `result` (bit 7 for byte, bit 15 for word)
+- **C** = `result > sizeMask` (unsigned overflow)
+- **V** = signed overflow from operand signs
+
+Exceptions:
+- `MULW`, `DIVW`: only `Z` and `N` are updated.
+- `INCW`, `DECW`, `NEGW`: `Z`, `N`, `V` are updated; **`C` is left unchanged**.
+- `SHLB`, `SHLW`, `SHRB`, `SHRW`: **no flags are updated**.
+- `ROLB`, `ROLW`, `RORB`, `RORW`: `C` is updated only if `Source > 0`; `V` is cleared; `Z`, `N` updated.
+- `NOTB`, `NOTW`: `C` and `V` are cleared; `Z`, `N` updated.
+- `ANDB`, `ANDW`, `ORB`, `ORW`, `XORB`, `XORW`: `Z`, `N` updated. `C` evaluates to `0` (logical results never exceed the size mask) and `V` evaluates to `0` under the generic overflow formula; both are cleared in practice.
+- `CLRW`: `Z=1, N=0, V=0, C=0`.
+- `CMPB`, `CMPW`: same flags as `SUB`, result discarded.
+
+---
+
+## 7. Opcode Reference
 
 ### `0x0_` — Control Process Class (`CPC`)
 
@@ -139,7 +166,9 @@ The offset is sign-extended to 16-bit signed (`I16`) and added to the 24-bit bas
 | `0x10` | `MOVB` | `DO`, `SO` | `(Byte)Dest <- (Byte)Source` |
 | `0x11` | `MOVW` | `DO`, `SO` | `(Word)Dest <- (Word)Source` |
 | `0x12` | `MOVL` | `DO`, `SO` | `(Long)Dest <- (Long)Source` |
-| `0x13` | `LEA` | `DO`, `SO` | `(Long)Dest <- (Addr24)Source` (no dereference) |
+| `0x13` | `LEA` | `DO`, `SO` | `(Long)Dest <- (Addr24)Source` |
+
+**`LEA` behavior:** `LEA` is intended for memory-mode sources (`$Imm24`, `$regAregA`), where it stores the computed effective 24-bit address without dereferencing. If `SO` is a register or immediate mode, the implementation masks the tagged operand value to 24 bits and stores it; such usage is **not meaningful** and should be avoided.
 
 ---
 
@@ -163,6 +192,8 @@ The offset is sign-extended to 16-bit signed (`I16`) and added to the 24-bit bas
 | `0x2D` | `INCW` | `DO` | `Dest <- (Word)Dest + 1` | `Z`, `N`, `V` |
 | `0x2E` | `DECW` | `DO` | `Dest <- (Word)Dest - 1` | `Z`, `N`, `V` |
 | `0x2F` | `NEGW` | `DO` | `Dest <- 0 - (Word)Dest` | `Z`, `N`, `V` |
+
+**`DIVW` division by zero:** if `Source == 0`, the reference implementation triggers `Interrupt(0xFF)` (vector entry at `IT + 0xFF * 4`) instead of performing the division.
 
 ---
 
@@ -194,12 +225,12 @@ All `JPC` instructions read a 24-bit absolute target via `SO` (except `RET`).
 
 | Opcode | Mnemonic | Operands | Operation | Flags |
 | :--- | :--- | :--- | :--- | :--- |
-| `0x40` | `ANDB` | `DO`, `SO` | `Dest <- (Byte)Dest & (Byte)Source` | `Z`, `N`, `C`, `V` |
-| `0x41` | `ANDW` | `DO`, `SO` | `Dest <- (Word)Dest & (Word)Source` | `Z`, `N`, `C`, `V` |
-| `0x42` | `ORB` | `DO`, `SO` | `Dest <- (Byte)Dest \| (Byte)Source` | `Z`, `N`, `C`, `V` |
-| `0x43` | `ORW` | `DO`, `SO` | `Dest <- (Word)Dest \| (Word)Source` | `Z`, `N`, `C`, `V` |
-| `0x44` | `XORB` | `DO`, `SO` | `Dest <- (Byte)Dest ^ (Byte)Source` | `Z`, `N`, `C`, `V` |
-| `0x45` | `XORW` | `DO`, `SO` | `Dest <- (Word)Dest ^ (Word)Source` | `Z`, `N`, `C`, `V` |
+| `0x40` | `ANDB` | `DO`, `SO` | `Dest <- (Byte)Dest & (Byte)Source` | `Z`, `N` (`C`, `V` cleared in practice) |
+| `0x41` | `ANDW` | `DO`, `SO` | `Dest <- (Word)Dest & (Word)Source` | `Z`, `N` (`C`, `V` cleared in practice) |
+| `0x42` | `ORB` | `DO`, `SO` | `Dest <- (Byte)Dest \| (Byte)Source` | `Z`, `N` (`C`, `V` cleared in practice) |
+| `0x43` | `ORW` | `DO`, `SO` | `Dest <- (Word)Dest \| (Word)Source` | `Z`, `N` (`C`, `V` cleared in practice) |
+| `0x44` | `XORB` | `DO`, `SO` | `Dest <- (Byte)Dest ^ (Byte)Source` | `Z`, `N` (`C`, `V` cleared in practice) |
+| `0x45` | `XORW` | `DO`, `SO` | `Dest <- (Word)Dest ^ (Word)Source` | `Z`, `N` (`C`, `V` cleared in practice) |
 | `0x46` | `NOTB` | `DO` | `Dest <- ~(Byte)Dest` | `Z`, `N`, `C=0`, `V=0` |
 | `0x47` | `NOTW` | `DO` | `Dest <- ~(Word)Dest` | `Z`, `N`, `C=0`, `V=0` |
 | `0x48` | `SHLB` | `DO`, `SO` | `Dest <- (Byte)Dest << Source` | None |
@@ -271,7 +302,7 @@ Requires Supervisor Mode (`FLAG_S == 1`). If executed in user mode (`FLAG_S == 0
 | `0x79` | `SES` | None | `S <- 1` |
 | `0x7A` | `CLS` | None | `S <- 0` |
 
-*`Interrupt(idx, hd)`: reads a 24-bit vector from `IT + idx * 4`, pushes `(F << 24) | PC` as 4 bytes, and sets `PC` to the vector. Hardware interrupts (`hd = true`) are ignored when `FLAG_I == 0`.*
+**`Interrupt(idx, hd)`:** reads a 24-bit vector from `IT + idx * 4`, pushes `(F << 24) | PC` as 4 bytes, and sets `PC` to the vector. Hardware interrupts (`hd = true`) are ignored when `FLAG_I == 0`. `INT` calls `Interrupt(idx, false)` and is therefore not maskable by `FLAG_I`.
 
 ---
 
