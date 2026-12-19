@@ -127,7 +127,7 @@ The resolved offset is sign-extended as a 16-bit signed integer (`I16`) and adde
 | Opcode | Mnemonic | Operands | Operation |
 | :--- | :--- | :--- | :--- |
 | `0x00` | `NOP` | None | No operation |
-| `0x01` | `TRAP` | `imm8` | `SP -= 4`; `MEM[SP].L <- (F << 24) \| PC`; `PC <- [TT + (imm8 * 4)]` |
+| `0x01` | `TRAP` | `imm8` | `S == 1 or S == 0`; `SP -= 4`; `MEM[SP].L <- (F << 24) \| PC`; `PC <- [TT + (imm8 * 4)]` |
 
 ---
 
@@ -258,7 +258,7 @@ Requires Supervisor Mode (`FLAG_S == 1`). If executed in user mode (`FLAG_S == 0
 
 | Opcode | Mnemonic | Operands | Operation |
 | :--- | :--- | :--- | :--- |
-| `0x70` | `INT` | `imm8` | `SP -= 4`; `MEM[SP].L <- (F << 24) \| PC`; `PC <- [IT + (imm8 * 4)]` |
+| `0x70` | `INT` | `imm8` | `S = 1`; `SP -= 4`; `MEM[SP].L <- (F << 24) \| PC`; `PC <- [IT + (imm8 * 4)]` |
 | `0x71` | `IRET` | None | `F <- MEM[SP].B`; `PC <- MEM[SP].L & 0xFFFFFF`; `SP += 4` |
 | `0x72` | `SITB` | None | `IT <- (A0:A1) & 0xFFFFFF` |
 | `0x73` | `STTB` | None | `TT <- (A0:A1) & 0xFFFFFF` |
