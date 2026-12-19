@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="Lara Project/Lara Project.vcxproj" Id="f28cd373-1fbd-480f-b2a1-0fccfb5dca1a" />
+</Solution>
