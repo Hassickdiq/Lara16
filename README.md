@@ -126,7 +126,7 @@ The resolved offset is sign-extended as a 16-bit signed integer (`I16`) and adde
 
 | Opcode | Mnemonic | Operands | Operation |
 | :--- | :--- | :--- | :--- |
-| `0x00` | `NOP` | None | **Emulator behavior:** Prints crash dump (`PC`, `SP`, `BP`, stack words) and sets `Halt = true`. |
+| `0x00` | `NOP` | None | No operation |
 | `0x01` | `TRAP` | `imm8` | `SP -= 4`; `MEM[SP].L <- (F << 24) \| PC`; `PC <- [TT + (imm8 * 4)]` |
 
 ---
