@@ -60,6 +60,8 @@ The CPU has 16 general- and special-purpose 16-bit registers (`registers[0..15]`
 
 ## 4. Instruction Encoding
 
+Bits 7..4: Instruction Family (OPCODECLASS)
+Bits 3..0: Operation Modifier (mod)
 Every instruction starts with a 1-byte **opcode**:
 
 
