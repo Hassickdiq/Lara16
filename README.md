@@ -267,6 +267,8 @@ Requires Supervisor Mode (`FLAG_S == 1`). If executed in user mode (`FLAG_S == 0
 | `0x76` | `SEI` | None | `I <- 1` (enable interrupts) |
 | `0x77` | `CLI` | None | `I <- 0` (disable interrupts) |
 | `0x78` | `HALT` | None | Sets `Halt = true` (waits for hardware interrupt) |
+| `0x79` | `SES` | None | `S <- 1` (enable interrupts) |
+| `0x7A` | `CLS` | None | `S <- 0` (disable interrupts) |
 
 ---
 
